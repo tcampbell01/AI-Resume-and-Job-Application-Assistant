@@ -1,0 +1,1 @@
+Built a serverless AWS AI job-application assistant that accepts resume uploads and job descriptions, performs structured fit analysis with Amazon Bedrock, stores workflow state in DynamoDB, manages artifacts in S3, and exposes results through API Gateway and Lambda.

@@ -1,0 +1,20 @@
+backend/
+  functions/
+    create_upload/
+      handler.py
+    submit_job/
+      handler.py
+    analyze_job/
+      handler.py
+    get_result/
+      handler.py
+    cleanup_old_runs/
+      handler.py
+  shared/
+    s3_utils.py
+    ddb_utils.py
+    bedrock_utils.py
+    prompt_builder.py
+    text_extract.py
+    models.py
+  template.yaml or serverless.yml

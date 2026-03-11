@@ -1,0 +1,22 @@
+flowchart TD
+    A[User / Frontend] --> B[API Gateway]
+
+    B --> C1[Lambda: create_upload]
+    B --> C2[Lambda: submit_job]
+    B --> C3[Lambda: get_result]
+
+    C1 --> D[S3 resumes/]
+    C2 --> D
+    C2 --> E[DynamoDB job_application_runs]
+    C2 --> F[Lambda: analyze_job]
+
+    F --> G[Bedrock]
+    F --> E
+    F --> D
+
+    E --> C3
+    D --> C3
+
+    H[EventBridge Scheduler] --> I[Lambda: cleanup_old_runs]
+    I --> D
+    I --> E

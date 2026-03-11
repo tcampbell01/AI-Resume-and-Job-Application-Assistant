@@ -1,0 +1,3 @@
+{
+  "body": "{\"job_id\":\"job_test123\",\"resume_s3_key\":\"resumes/job_test123/resume.docx\",\"job_description_text\":\"We are looking for a backend engineer with AWS, CI/CD, Python, APIs, and cloud security experience.\",\"job_title\":\"Backend Engineer\",\"company_name\":\"Acme\"}"
+}

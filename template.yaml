@@ -1,0 +1,189 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: AI Resume / Job Application Assistant
+
+Globals:
+  Function:
+    Runtime: python3.11
+    Timeout: 30
+    MemorySize: 512
+    Architectures:
+      - x86_64
+    Environment:
+      Variables:
+        TABLE_NAME: !Ref JobApplicationRunsTable
+        BUCKET_NAME: !Ref AppBucket
+        BEDROCK_MODEL_ID: anthropic.claude-3-5-haiku-20241022-v1:0
+
+Parameters:
+  AppName:
+    Type: String
+    Default: ai-job-assistant
+
+Resources:
+  AppBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub "${AppName}-${AWS::AccountId}-${AWS::Region}"
+
+  JobApplicationRunsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: job_application_runs
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: job_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: job_id
+          KeyType: HASH
+      TimeToLiveSpecification:
+        AttributeName: expires_at
+        Enabled: true
+
+  HttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      CorsConfiguration:
+        AllowOrigins:
+          - "*"
+        AllowHeaders:
+          - content-type
+        AllowMethods:
+          - GET
+          - POST
+
+  CreateUploadFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: create_upload.app.lambda_handler
+      Policies:
+        - S3CrudPolicy:
+            BucketName: !Ref AppBucket
+        - DynamoDBCrudPolicy:
+            TableName: !Ref JobApplicationRunsTable
+      Events:
+        CreateUpload:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /create-upload
+            Method: POST
+
+  SubmitJobFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: submit_job.app.lambda_handler
+      Policies:
+        - S3CrudPolicy:
+            BucketName: !Ref AppBucket
+        - DynamoDBCrudPolicy:
+            TableName: !Ref JobApplicationRunsTable
+        - Statement:
+            - Effect: Allow
+              Action:
+                - lambda:InvokeFunction
+              Resource: !GetAtt AnalyzeJobFunction.Arn
+      Environment:
+        Variables:
+          ANALYZE_JOB_FUNCTION_ARN: !GetAtt AnalyzeJobFunction.Arn
+      Events:
+        SubmitJob:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /submit-job
+            Method: POST
+
+  AnalyzeJobFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: analyze_job.app.lambda_handler
+      Timeout: 60
+      MemorySize: 1024
+      Policies:
+        - S3CrudPolicy:
+            BucketName: !Ref AppBucket
+        - DynamoDBCrudPolicy:
+            TableName: !Ref JobApplicationRunsTable
+        - Statement:
+            - Effect: Allow
+              Action:
+                - bedrock:InvokeModel
+              Resource: "*"
+
+  GetResultFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: get_result.app.lambda_handler
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref JobApplicationRunsTable
+      Events:
+        GetResult:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /result/{job_id}
+            Method: GET
+
+  CleanupOldRunsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: cleanup_old_runs.app.lambda_handler
+      Policies:
+        - S3CrudPolicy:
+            BucketName: !Ref AppBucket
+        - DynamoDBCrudPolicy:
+            TableName: !Ref JobApplicationRunsTable
+
+  CleanupSchedule:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      FlexibleTimeWindow:
+        Mode: "OFF"
+      ScheduleExpression: "rate(1 day)"
+      Target:
+        Arn: !GetAtt CleanupOldRunsFunction.Arn
+        RoleArn: !GetAtt SchedulerExecutionRole.Arn
+
+  SchedulerExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: scheduler.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: InvokeCleanupLambda
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - lambda:InvokeFunction
+                Resource: !GetAtt CleanupOldRunsFunction.Arn
+
+  CleanupPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref CleanupOldRunsFunction
+      Action: lambda:InvokeFunction
+      Principal: scheduler.amazonaws.com
+      SourceArn: !GetAtt CleanupSchedule.Arn
+
+Outputs:
+  ApiBaseUrl:
+    Value: !Sub "https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com"
+  BucketName:
+    Value: !Ref AppBucket
+  TableName:
+    Value: !Ref JobApplicationRunsTable
